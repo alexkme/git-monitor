@@ -259,7 +259,7 @@ export async function buildRepoGraph(
   repoPath: string,
   options?: GraphOptions,
 ): Promise<RepoGraphSummary> {
-  const limit = Math.max(1, Math.min(options?.limit ?? 40, 200));
+  const limit = Math.max(1, Math.min(options?.limit ?? 200, 2000));
   const activeWorktreeOnly = options?.activeWorktreeOnly ?? false;
   const resolved = safeRealpath(repoPath);
 

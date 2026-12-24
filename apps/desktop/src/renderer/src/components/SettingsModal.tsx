@@ -25,6 +25,9 @@ export function SettingsModal({
   onCopyText,
 }: SettingsModalProps) {
   const [defaultMaxDepth, setDefaultMaxDepth] = useState(config.defaultMaxDepth);
+  const [defaultGraphLimit, setDefaultGraphLimit] = useState(
+    config.defaultGraphLimit ?? 200,
+  );
   const [concurrency, setConcurrency] = useState(config.concurrency);
   const [remoteCheckMode, setRemoteCheckMode] = useState<RemoteCheckMode>(
     config.remoteCheckMode,
@@ -54,6 +57,10 @@ export function SettingsModal({
         .filter(Boolean);
       await onSave({
         defaultMaxDepth: Math.max(1, Math.min(20, Number(defaultMaxDepth) || 5)),
+        defaultGraphLimit: Math.max(
+          30,
+          Math.min(2000, Number(defaultGraphLimit) || 200),
+        ),
         concurrency: Math.max(1, Math.min(32, Number(concurrency) || 6)),
         remoteCheckMode,
         editorCommand: editorCommand.trim() || undefined,
@@ -139,7 +146,7 @@ export function SettingsModal({
           </section>
 
           {/* Scan & Remote */}
-          <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block">
               <span className="mb-1 block text-slate-400">기본 탐색 깊이</span>
               <input
@@ -150,6 +157,24 @@ export function SettingsModal({
                 onChange={(e) => setDefaultMaxDepth(Number(e.target.value))}
                 className="w-full rounded border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-slate-100"
               />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-slate-400">
+                기본 그래프 범위 (커밋)
+              </span>
+              <select
+                value={defaultGraphLimit}
+                onChange={(e) => setDefaultGraphLimit(Number(e.target.value))}
+                className="w-full rounded border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-slate-100"
+              >
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={200}>200 (기본)</option>
+                <option value={500}>500</option>
+                <option value={1000}>1000</option>
+                <option value={2000}>2000</option>
+              </select>
             </label>
 
             <label className="block">

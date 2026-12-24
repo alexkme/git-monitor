@@ -47,7 +47,7 @@ export function App() {
   const [graph, setGraph] = useState<RepoGraphSummary | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
   const [graphActiveWorktreeOnly, setGraphActiveWorktreeOnly] = useState(false);
-  const [graphLimit, setGraphLimit] = useState(40);
+  const [graphLimit, setGraphLimit] = useState(200);
   const [selectedCommitOid, setSelectedCommitOid] = useState<string | null>(
     null,
   );
@@ -134,6 +134,9 @@ export function App() {
         ]);
         if (!active) return;
         setConfig(cfg);
+        if (cfg.defaultGraphLimit) {
+          setGraphLimit(cfg.defaultGraphLimit);
+        }
         if (cached && cached.repositories.length > 0) {
           setRepositories(cached.repositories);
           setLastScannedAt(cached.scannedAt ?? cached.savedAt);
@@ -606,6 +609,15 @@ export function App() {
           onSave={async (patch) => {
             const updated = await window.gitMonitor.updateConfig(patch);
             setConfig(updated);
+            if (updated.defaultGraphLimit) {
+              setGraphLimit(updated.defaultGraphLimit);
+              if (selectedRepo) {
+                void loadSelectedRepoData(selectedRepo, {
+                  limit: updated.defaultGraphLimit,
+                  force: true,
+                });
+              }
+            }
             showToast('설정이 저장되었습니다.');
             await runFullScan();
           }}

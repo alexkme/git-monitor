@@ -14,6 +14,7 @@ export interface GitMonitorConfig {
   ignoreDirs: string[];
   excludedPaths: string[];
   defaultMaxDepth: number;
+  defaultGraphLimit: number;
   concurrency: number;
   remoteCheckMode: RemoteCheckMode;
   editorCommand?: string;

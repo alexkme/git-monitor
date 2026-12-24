@@ -246,9 +246,16 @@ export function GraphView({
               onChange={(e) => onChangeLimit(Number(e.target.value))}
               className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-200"
             >
-              <option value={30}>30</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
+              {[50, 100, 200, 500, 1000, 2000]
+                .concat(
+                  [50, 100, 200, 500, 1000, 2000].includes(limit) ? [] : [limit],
+                )
+                .sort((a, b) => a - b)
+                .map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
             </select>
           </div>
         </div>
@@ -593,8 +600,19 @@ export function GraphView({
           })()}
 
           {graph.truncated && (
-            <div className="mt-2 text-center text-[11px] text-slate-500">
-              최근 {graph.limit}개 커밋 기준으로 표시 중입니다.
+            <div className="mt-3 flex items-center justify-center gap-2.5 pb-2 text-[11px] text-slate-500">
+              <span>최근 {graph.limit}개 커밋 기준으로 표시 중</span>
+              {graph.limit < 2000 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeLimit(Math.min(2000, graph.limit + 200))
+                  }
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-sky-300 transition hover:border-sky-500/60 hover:bg-slate-800 hover:text-sky-200"
+                >
+                  + {Math.min(200, 2000 - graph.limit)}개 더 불러오기
+                </button>
+              )}
             </div>
           )}
         </div>

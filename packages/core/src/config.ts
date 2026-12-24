@@ -40,6 +40,7 @@ const GitMonitorConfigSchema = z.object({
   ignoreDirs: z.array(z.string().min(1)).default(DEFAULT_IGNORE_DIRS),
   excludedPaths: z.array(z.string().min(1)).default([]),
   defaultMaxDepth: z.number().int().min(1).max(20).default(5),
+  defaultGraphLimit: z.number().int().min(30).max(2000).default(200),
   concurrency: z.number().int().min(1).max(32).default(6),
   remoteCheckMode: z.enum(['ls-remote', 'fetch']).default('ls-remote'),
   editorCommand: z.string().optional(),
@@ -53,6 +54,7 @@ export function getDefaultConfig(): GitMonitorConfig {
     ignoreDirs: [...DEFAULT_IGNORE_DIRS],
     excludedPaths: [],
     defaultMaxDepth: 5,
+    defaultGraphLimit: 200,
     concurrency: 6,
     remoteCheckMode: 'ls-remote',
   };
