@@ -36,7 +36,6 @@ const LANE_COLORS = [
 ];
 
 const ROW_HEIGHT = 40;
-const SPAN_ROW_HEIGHT = 28;
 const LANE_WIDTH = 16;
 const LEFT_PAD = 14;
 
@@ -57,7 +56,6 @@ type RenderRow =
   | {
       kind: 'wip';
       id: string;
-      height: number;
       wt: GraphWorktreeRef;
       parentOid: string;
       lane: number;
@@ -65,22 +63,10 @@ type RenderRow =
   | {
       kind: 'commit';
       id: string;
-      height: number;
       commit: GraphCommitNode;
+      outgoingSpans?: CondensedCommitSpan[];
       isExpandedSpanCommit?: boolean;
       isMerge?: boolean;
-    }
-  | {
-      kind: 'span-collapsed';
-      id: string;
-      height: number;
-      span: CondensedCommitSpan;
-    }
-  | {
-      kind: 'span-collapse-bar';
-      id: string;
-      height: number;
-      span: CondensedCommitSpan;
     };
 
 export function GraphView({
@@ -124,7 +110,6 @@ export function GraphView({
           built.push({
             kind: 'wip',
             id: `wip:${wt.path}`,
-            height: ROW_HEIGHT,
             wt,
             parentOid: commit.oid,
             lane: commit.lane,
@@ -133,7 +118,6 @@ export function GraphView({
         built.push({
           kind: 'commit',
           id: commit.oid,
-          height: ROW_HEIGHT,
           commit,
           isMerge: commit.parents.length > 1,
         });
@@ -141,7 +125,7 @@ export function GraphView({
       return { rows: built, edges: graph.edges, maxLane: graph.maxLane };
     }
 
-    // Condensed mode: anchors + collapsible linear spans
+    // Condensed mode: attach collapsible spans inline to their parent anchor commit
     const spansByFrom = new Map<string, CondensedCommitSpan[]>();
     for (const span of condensed.spans) {
       const list = spansByFrom.get(span.fromOid);
@@ -155,45 +139,33 @@ export function GraphView({
         built.push({
           kind: 'wip',
           id: `wip:${wt.path}`,
-          height: ROW_HEIGHT,
           wt,
           parentOid: commit.oid,
           lane: commit.lane,
         });
       }
+
+      const outgoingSpans = spansByFrom.get(commit.oid);
       built.push({
         kind: 'commit',
         id: commit.oid,
-        height: ROW_HEIGHT,
         commit,
+        outgoingSpans,
         isMerge: commit.parents.length > 1,
       });
 
-      const outgoingSpans = spansByFrom.get(commit.oid) ?? [];
-      for (const span of outgoingSpans) {
-        if (expandedSpans.has(span.id)) {
-          built.push({
-            kind: 'span-collapse-bar',
-            id: `collapse:${span.id}`,
-            height: SPAN_ROW_HEIGHT,
-            span,
-          });
-          for (const hiddenCommit of span.commits) {
-            built.push({
-              kind: 'commit',
-              id: hiddenCommit.oid,
-              height: ROW_HEIGHT,
-              commit: hiddenCommit,
-              isExpandedSpanCommit: true,
-            });
+      if (outgoingSpans) {
+        for (const span of outgoingSpans) {
+          if (expandedSpans.has(span.id)) {
+            for (const hiddenCommit of span.commits) {
+              built.push({
+                kind: 'commit',
+                id: hiddenCommit.oid,
+                commit: hiddenCommit,
+                isExpandedSpanCommit: true,
+              });
+            }
           }
-        } else {
-          built.push({
-            kind: 'span-collapsed',
-            id: span.id,
-            height: SPAN_ROW_HEIGHT,
-            span,
-          });
         }
       }
     }
@@ -213,7 +185,7 @@ export function GraphView({
             <button
               type="button"
               onClick={() => setDisplayMode('condensed')}
-              title="분기·병합·브랜치·워크트리·태그 핵심 노드만 남기고 직선 커밋은 압축"
+              title="분기·병합·브랜치·워크트리·태그 핵심 노드만 남기고 직선 커밋은 (+N)으로 압축"
               className={`px-2 py-1 ${
                 displayMode === 'condensed'
                   ? 'bg-slate-800 font-medium text-white'
@@ -295,20 +267,13 @@ export function GraphView({
           {(() => {
             const laneCount = Math.max(1, maxLane + 1);
             const svgWidth = LEFT_PAD * 2 + laneCount * LANE_WIDTH;
-
-            // Precompute exact Y center for each rendered row (variable row heights)
-            const rowCenterY: number[] = [];
+            const totalHeight = rows.length * ROW_HEIGHT;
             const yByOid = new Map<string, number>();
-            let cursorY = 0;
             rows.forEach((row, idx) => {
-              const cy = cursorY + row.height / 2;
-              rowCenterY[idx] = cy;
               if (row.kind === 'commit') {
-                yByOid.set(row.commit.oid, cy);
+                yByOid.set(row.commit.oid, idx * ROW_HEIGHT + ROW_HEIGHT / 2);
               }
-              cursorY += row.height;
             });
-            const totalHeight = cursorY;
 
             return (
               <div className="relative flex" style={{ minHeight: totalHeight }}>
@@ -364,7 +329,7 @@ export function GraphView({
                     const y2 = yByOid.get(row.parentOid);
                     if (y2 === undefined) return null;
                     const x = LEFT_PAD + row.lane * LANE_WIDTH;
-                    const y1 = rowCenterY[idx];
+                    const y1 = idx * ROW_HEIGHT + ROW_HEIGHT / 2;
                     return (
                       <line
                         key={`edge-${row.id}`}
@@ -382,7 +347,7 @@ export function GraphView({
 
                   {/* Nodes */}
                   {rows.map((row, idx) => {
-                    const cy = rowCenterY[idx];
+                    const cy = idx * ROW_HEIGHT + ROW_HEIGHT / 2;
 
                     if (row.kind === 'wip') {
                       const cx = LEFT_PAD + row.lane * LANE_WIDTH;
@@ -400,40 +365,6 @@ export function GraphView({
                           <circle cx={cx} cy={cy} r={2.2} fill="#fbbf24" />
                         </g>
                       );
-                    }
-
-                    if (row.kind === 'span-collapsed') {
-                      const cx = LEFT_PAD + row.span.lane * LANE_WIDTH;
-                      const color = laneColor(row.span.lane);
-                      return (
-                        <g key={row.id}>
-                          <circle
-                            cx={cx}
-                            cy={cy - 4}
-                            r={1.6}
-                            fill={color}
-                            fillOpacity={0.85}
-                          />
-                          <circle
-                            cx={cx}
-                            cy={cy}
-                            r={1.6}
-                            fill={color}
-                            fillOpacity={0.85}
-                          />
-                          <circle
-                            cx={cx}
-                            cy={cy + 4}
-                            r={1.6}
-                            fill={color}
-                            fillOpacity={0.85}
-                          />
-                        </g>
-                      );
-                    }
-
-                    if (row.kind === 'span-collapse-bar') {
-                      return null;
                     }
 
                     const commit = row.commit;
@@ -511,7 +442,7 @@ export function GraphView({
                               onOpenChangesTab?.();
                             }
                           }}
-                          style={{ height: row.height }}
+                          style={{ height: ROW_HEIGHT }}
                           className="flex cursor-pointer flex-col justify-center rounded px-1.5 transition hover:bg-amber-950/30 focus:bg-amber-950/40 focus:outline-none"
                         >
                           <div className="flex items-center gap-1.5 overflow-hidden">
@@ -532,45 +463,10 @@ export function GraphView({
                       );
                     }
 
-                    if (row.kind === 'span-collapsed') {
-                      return (
-                        <div
-                          key={row.id}
-                          style={{ height: row.height }}
-                          className="flex items-center px-1.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => toggleSpan(row.span.id)}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-slate-700 bg-slate-900/80 px-2.5 py-0.5 font-mono text-[10px] text-slate-400 transition hover:border-sky-500/60 hover:bg-slate-800 hover:text-sky-200"
-                          >
-                            <span>⋯</span>
-                            <span>{row.span.commits.length}개 커밋 펼치기</span>
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    if (row.kind === 'span-collapse-bar') {
-                      return (
-                        <div
-                          key={row.id}
-                          style={{ height: row.height }}
-                          className="flex items-center px-1.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => toggleSpan(row.span.id)}
-                            className="inline-flex items-center gap-1 rounded-full border border-slate-700/80 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-400 hover:border-slate-600 hover:text-slate-200"
-                          >
-                            <span>▴</span>
-                            <span>{row.span.commits.length}개 커밋 접기</span>
-                          </button>
-                        </div>
-                      );
-                    }
-
                     const commit = row.commit;
+                    const visibleTags = commit.tags.slice(0, 2);
+                    const hiddenTagCount = commit.tags.length - visibleTags.length;
+
                     return (
                       <div
                         key={commit.oid}
@@ -584,12 +480,40 @@ export function GraphView({
                             onSelectCommit(commit);
                           }
                         }}
-                        style={{ height: row.height }}
+                        style={{ height: ROW_HEIGHT }}
                         className={`flex cursor-pointer flex-col justify-center rounded px-1.5 transition hover:bg-slate-900/90 focus:bg-slate-900 focus:outline-none ${
                           row.isExpandedSpanCommit ? 'opacity-80' : ''
                         }`}
                       >
                         <div className="flex items-center gap-1.5 overflow-hidden">
+                          {row.outgoingSpans?.map((span) => {
+                            const isExpanded = expandedSpans.has(span.id);
+                            return (
+                              <button
+                                key={span.id}
+                                type="button"
+                                title={
+                                  isExpanded
+                                    ? `펼쳐진 ${span.commits.length}개 커밋 접기`
+                                    : `압축된 ${span.commits.length}개 커밋 펼치기`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleSpan(span.id);
+                                }}
+                                className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+                                  isExpanded
+                                    ? 'border-sky-500/60 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                                    : 'border-dashed border-slate-600 bg-slate-900 text-slate-300 hover:border-sky-500/70 hover:bg-slate-800 hover:text-sky-200'
+                                }`}
+                              >
+                                {isExpanded
+                                  ? `−${span.commits.length}`
+                                  : `+${span.commits.length}`}
+                              </button>
+                            );
+                          })}
+
                           <span className="shrink-0 font-mono text-[10px] text-amber-300/90">
                             {commit.shortOid}
                           </span>
@@ -629,14 +553,24 @@ export function GraphView({
                             </span>
                           ))}
 
-                          {commit.tags.map((tag) => (
+                          {visibleTags.map((tag) => (
                             <span
                               key={`t-${tag}`}
-                              className="shrink-0 rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200"
+                              title={`#${tag}`}
+                              className="max-w-[140px] shrink-0 truncate rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200"
                             >
                               #{tag}
                             </span>
                           ))}
+
+                          {hiddenTagCount > 0 && (
+                            <span
+                              title={commit.tags.map((t) => `#${t}`).join('\n')}
+                              className="shrink-0 rounded bg-cyan-500/10 px-1 py-0.5 font-mono text-[10px] text-cyan-300/80"
+                            >
+                              +{hiddenTagCount}
+                            </span>
+                          )}
 
                           <span className="truncate text-xs text-slate-200">
                             {commit.subject}
