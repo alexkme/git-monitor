@@ -1,0 +1,88 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildRepoGraph, buildWorktreeTopology } from '../src/index.js';
+
+const tempDirs: string[] = [];
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test User',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test User',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  }).trim();
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('worktree topology & unified graph', () => {
+  it('computes merge-base, ahead/behind main, and dirty WIP counts across worktrees', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gmon-topo-'));
+    tempDirs.push(baseDir);
+
+    const mainDir = path.join(baseDir, 'main-repo');
+    const wtDir = path.join(baseDir, 'wt-feature');
+    fs.mkdirSync(mainDir, { recursive: true });
+
+    git(mainDir, ['init', '-b', 'main']);
+    fs.writeFileSync(path.join(mainDir, 'README.md'), 'init\n');
+    git(mainDir, ['add', '.']);
+    git(mainDir, ['commit', '-m', 'base commit']);
+    const baseOid = git(mainDir, ['rev-parse', 'HEAD']);
+
+    // Create linked worktree on feat/graph with 2 new commits + 1 dirty file
+    git(mainDir, ['worktree', 'add', '-b', 'feat/graph', wtDir]);
+    fs.writeFileSync(path.join(wtDir, 'a.txt'), 'a\n');
+    git(wtDir, ['add', 'a.txt']);
+    git(wtDir, ['commit', '-m', 'feat commit 1']);
+    fs.writeFileSync(path.join(wtDir, 'b.txt'), 'b\n');
+    git(wtDir, ['add', 'b.txt']);
+    git(wtDir, ['commit', '-m', 'feat commit 2']);
+    fs.writeFileSync(path.join(wtDir, 'wip.txt'), 'untracked wip\n');
+
+    // Add 1 commit on main after branching
+    fs.writeFileSync(path.join(mainDir, 'main-next.txt'), 'next\n');
+    git(mainDir, ['add', 'main-next.txt']);
+    git(mainDir, ['commit', '-m', 'main advance']);
+
+    const topo = await buildWorktreeTopology(mainDir);
+    expect(topo.worktrees).toHaveLength(2);
+
+    const mainEntry = topo.worktrees.find((w) => w.isMain);
+    const wtEntry = topo.worktrees.find((w) => !w.isMain);
+
+    expect(mainEntry?.branch).toBe('main');
+    expect(mainEntry?.aheadOfMain).toBe(0);
+    expect(mainEntry?.behindMain).toBe(0);
+
+    expect(wtEntry?.branch).toBe('feat/graph');
+    expect(wtEntry?.mergeBaseOid).toBe(baseOid);
+    expect(wtEntry?.mergeBaseSubject).toBe('base commit');
+    expect(wtEntry?.aheadOfMain).toBe(2);
+    expect(wtEntry?.behindMain).toBe(1);
+    expect(wtEntry?.dirty.isDirty).toBe(true);
+    expect(wtEntry?.dirty.untracked).toBe(1);
+
+    const graph = await buildRepoGraph(mainDir);
+    expect(graph.topology?.worktrees).toHaveLength(2);
+    const featHeadNode = graph.commits.find((c) =>
+      c.worktrees.some((w) => w.branch === 'feat/graph'),
+    );
+    expect(featHeadNode).toBeDefined();
+    expect(featHeadNode?.worktrees[0].isDirty).toBe(true);
+    expect(featHeadNode?.worktrees[0].untracked).toBe(1);
+  });
+});

@@ -1,0 +1,43 @@
+appId: com.gitmonitor.desktop
+productName: Git Monitor
+copyright: Copyright © 2026 Git Monitor
+asar: true
+compression: maximum
+npmRebuild: false
+nodeGypRebuild: false
+electronLanguages:
+  - en
+  - ko
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**/*
+  - resources/**/*
+  - package.json
+  - "!**/node_modules/**"
+  - "!**/*.map"
+  - "!src/**"
+  - "!tests/**"
+mac:
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  darkModeSupport: true
+  identity: null
+dmg:
+  artifactName: Git-Monitor-${version}-${arch}.dmg
+  format: ULFO
+  contents:
+    - x: 140
+      y: 180
+    - x: 400
+      y: 180
+      type: link
+      path: /Applications
+  window:
+    width: 540
+    height: 360
