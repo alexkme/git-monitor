@@ -7,6 +7,8 @@ import type {
   CommitDetail,
   CommitDetailOptions,
   CommitFileChange,
+  CondensedCommitSpan,
+  CondensedGraphSummary,
   GraphCommitNode,
   GraphEdge,
   GraphOptions,
@@ -417,7 +419,7 @@ export async function buildRepoGraph(
     });
   }
 
-  return {
+  const result: RepoGraphSummary = {
     repoId,
     mainPath,
     limit,
@@ -427,6 +429,198 @@ export async function buildRepoGraph(
     commits: nodes,
     edges,
     topology,
+  };
+  result.condensed = condenseGraph(result);
+  return result;
+}
+
+export function condenseGraph(graph: RepoGraphSummary): CondensedGraphSummary {
+  const commits = graph.commits;
+  if (commits.length === 0) {
+    return {
+      repoId: graph.repoId,
+      mainPath: graph.mainPath,
+      totalCommitCount: 0,
+      anchorCount: 0,
+      hiddenCommitCount: 0,
+      maxLane: 0,
+      commits: [],
+      edges: [],
+      spans: [],
+    };
+  }
+
+  const byOid = new Map<string, GraphCommitNode>(
+    commits.map((c) => [c.oid, c]),
+  );
+  const visibleParents = new Map<string, string[]>();
+  const visibleChildren = new Map<string, string[]>();
+
+  for (const c of commits) {
+    visibleParents.set(c.oid, []);
+    visibleChildren.set(c.oid, []);
+  }
+
+  for (const c of commits) {
+    const vp = visibleParents.get(c.oid)!;
+    for (const pOid of c.parents) {
+      if (byOid.has(pOid)) {
+        vp.push(pOid);
+        visibleChildren.get(pOid)!.push(c.oid);
+      }
+    }
+  }
+
+  const isAnchor = new Set<string>();
+  for (const c of commits) {
+    const hasRef =
+      c.worktrees.length > 0 ||
+      c.localBranches.length > 0 ||
+      c.remoteBranches.length > 0 ||
+      c.tags.length > 0;
+    const vp = visibleParents.get(c.oid)!;
+    const vc = visibleChildren.get(c.oid)!;
+    const isMerge = c.parents.length > 1;
+    const isFork = vc.length > 1;
+    const isTip = vc.length === 0;
+    const isBottom = vp.length === 0;
+
+    if (hasRef || isMerge || isFork || isTip || isBottom) {
+      isAnchor.add(c.oid);
+    }
+  }
+
+  // Trace condensed parent connections and collapsible linear spans from each anchor
+  interface RawCondensedLink {
+    fromOid: string;
+    toOid: string;
+    isMergeEdge: boolean;
+    hidden: GraphCommitNode[];
+  }
+
+  const anchorCommitsRaw = commits.filter((c) => isAnchor.has(c.oid));
+  const linksByFrom = new Map<string, RawCondensedLink[]>();
+
+  for (const anchor of anchorCommitsRaw) {
+    const links: RawCondensedLink[] = [];
+    const vp = visibleParents.get(anchor.oid)!;
+    vp.forEach((firstStepOid, idx) => {
+      const hidden: GraphCommitNode[] = [];
+      let curr = firstStepOid;
+      const visited = new Set<string>([anchor.oid]);
+
+      while (!isAnchor.has(curr) && !visited.has(curr)) {
+        visited.add(curr);
+        const node = byOid.get(curr);
+        if (!node) break;
+        hidden.push(node);
+        const nextParents = visibleParents.get(curr);
+        if (!nextParents || nextParents.length === 0) break;
+        curr = nextParents[0];
+      }
+
+      if (isAnchor.has(curr)) {
+        links.push({
+          fromOid: anchor.oid,
+          toOid: curr,
+          isMergeEdge: idx > 0,
+          hidden,
+        });
+      }
+    });
+    linksByFrom.set(anchor.oid, links);
+  }
+
+  // Re-allocate compact lanes for anchor commits
+  const activeLanes: Array<string | null> = [];
+  const laneByOid = new Map<string, number>();
+  const condensedNodes: GraphCommitNode[] = [];
+  let maxLane = 0;
+
+  for (const anchor of anchorCommitsRaw) {
+    let lane = activeLanes.indexOf(anchor.oid);
+    if (lane === -1) {
+      lane = allocateLane(activeLanes, anchor.oid);
+    }
+
+    for (let i = 0; i < activeLanes.length; i++) {
+      if (i !== lane && activeLanes[i] === anchor.oid) {
+        activeLanes[i] = null;
+      }
+    }
+
+    laneByOid.set(anchor.oid, lane);
+    if (lane > maxLane) maxLane = lane;
+
+    const links = linksByFrom.get(anchor.oid) ?? [];
+    if (links.length === 0) {
+      activeLanes[lane] = null;
+    } else {
+      const firstParentOid = links[0].toOid;
+      const existingFirstLane = activeLanes.indexOf(firstParentOid);
+      if (existingFirstLane !== -1 && existingFirstLane !== lane) {
+        activeLanes[lane] = null;
+      } else {
+        activeLanes[lane] = firstParentOid;
+      }
+
+      for (let i = 1; i < links.length; i++) {
+        const assigned = allocateLane(activeLanes, links[i].toOid);
+        if (assigned > maxLane) maxLane = assigned;
+      }
+    }
+
+    trimTrailingNulls(activeLanes);
+    condensedNodes.push({
+      ...anchor,
+      lane,
+    });
+  }
+
+  const edges: GraphEdge[] = [];
+  const spans: CondensedCommitSpan[] = [];
+  let hiddenCommitCount = 0;
+
+  for (const node of condensedNodes) {
+    const links = linksByFrom.get(node.oid) ?? [];
+    for (const link of links) {
+      const toLane = laneByOid.get(link.toOid);
+      if (toLane === undefined) continue;
+      let spanId: string | undefined;
+      if (link.hidden.length > 0) {
+        spanId = `span:${link.fromOid}->${link.toOid}`;
+        const spanLane = link.isMergeEdge ? toLane : node.lane;
+        spans.push({
+          id: spanId,
+          fromOid: link.fromOid,
+          toOid: link.toOid,
+          lane: spanLane,
+          commits: link.hidden.map((c) => ({ ...c, lane: spanLane })),
+        });
+        hiddenCommitCount += link.hidden.length;
+      }
+      edges.push({
+        fromOid: link.fromOid,
+        toOid: link.toOid,
+        fromLane: node.lane,
+        toLane,
+        isMergeEdge: link.isMergeEdge,
+        collapsedCount: link.hidden.length,
+        spanId,
+      });
+    }
+  }
+
+  return {
+    repoId: graph.repoId,
+    mainPath: graph.mainPath,
+    totalCommitCount: commits.length,
+    anchorCount: condensedNodes.length,
+    hiddenCommitCount,
+    maxLane,
+    commits: condensedNodes,
+    edges,
+    spans,
   };
 }
 

@@ -17,12 +17,401 @@ interface WorktreeMapViewProps {
   onExcludeRepo: (repo: RepositorySummary) => void;
 }
 
-const WT_COLORS = ['#c084fc', '#34d399', '#60a5fa', '#f472b6', '#a3e635'];
+const TRACK_COLORS = ['#c084fc', '#34d399', '#60a5fa', '#f472b6', '#a3e635'];
 
-function wtColor(idx: number, wt: WorktreeInfo): string {
+function trackColor(idx: number, wt: WorktreeInfo): string {
   if (wt.prunable || wt.missing) return '#fb7185';
   if (wt.dirty.isDirty) return '#f59e0b';
-  return WT_COLORS[idx % WT_COLORS.length];
+  return TRACK_COLORS[idx % TRACK_COLORS.length];
+}
+
+function truncateLabel(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 1)}…`;
+}
+
+function formatWipLabel(wt: WorktreeInfo): string {
+  const parts: string[] = [];
+  if (wt.dirty.conflicted > 0) parts.push(`!${wt.dirty.conflicted}`);
+  if (wt.dirty.staged > 0) parts.push(`+${wt.dirty.staged}`);
+  if (wt.dirty.unstaged > 0) parts.push(`~${wt.dirty.unstaged}`);
+  if (wt.dirty.untracked > 0) parts.push(`?${wt.dirty.untracked}`);
+  return parts.length > 0 ? parts.join(' ') : 'dirty';
+}
+
+function RepoMetroGraph({
+  repo,
+  selected,
+  remoteCheck,
+  activeWtPath,
+  onSelectRepo,
+  onSelectWorktree,
+  onOpenFinder,
+  onOpenEditor,
+  onOpenTerminal,
+  onExcludeRepo,
+}: {
+  repo: RepositorySummary;
+  selected: boolean;
+  remoteCheck?: RemoteCheckResult;
+  activeWtPath: string | null;
+  onSelectRepo: () => void;
+  onSelectWorktree: (wtPath: string) => void;
+  onOpenFinder: (p: string) => void;
+  onOpenEditor: (p: string) => void;
+  onOpenTerminal: (p: string) => void;
+  onExcludeRepo: () => void;
+}) {
+  const mainWt = repo.worktrees.find((w) => w.isMain) ?? repo.worktrees[0];
+  const linkedWts = mainWt
+    ? repo.worktrees.filter((w) => w.path !== mainWt.path)
+    : [];
+  const tracks: WorktreeInfo[] = mainWt ? [mainWt, ...linkedWts] : [];
+
+  const activeWt =
+    tracks.find((w) => w.path === activeWtPath) ?? mainWt ?? null;
+
+  // Horizontal Metro-Map geometry
+  const TRACK_H = 54;
+  const TOP_PAD = 24;
+  const BOTTOM_PAD = 18;
+  const SVG_H = TOP_PAD + tracks.length * TRACK_H + BOTTOM_PAD;
+  const ORIGIN_X = 28;
+  const FORK_X = 110;
+  const HEAD_X = 260;
+  const WIP_X = 430;
+  const SVG_W = 580;
+
+  const mainY = TOP_PAD + TRACK_H / 2;
+
+  return (
+    <div
+      onClick={onSelectRepo}
+      className={`group cursor-pointer rounded-xl border transition ${
+        selected
+          ? 'border-sky-500/70 bg-sky-950/15'
+          : 'border-slate-800/90 bg-slate-900/40 hover:border-slate-700/90 hover:bg-slate-900/65'
+      }`}
+    >
+      {/* Slim header */}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800/70 px-3.5 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-xs font-semibold text-slate-100">
+            {repo.name}
+          </span>
+          <span
+            className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] ${
+              repo.worktreeCount > 1
+                ? 'bg-fuchsia-500/20 text-fuchsia-200'
+                : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            WT {repo.worktreeCount}
+          </span>
+          {repo.stashes.length > 0 && (
+            <span className="shrink-0 rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+              Stash {repo.stashes.length}
+            </span>
+          )}
+          {repo.latestTag && (
+            <span className="hidden shrink-0 font-mono text-[10px] text-cyan-300 sm:inline">
+              {repo.latestTag.name}
+              {repo.latestTag.commitsSinceTag
+                ? ` +${repo.latestTag.commitsSinceTag}`
+                : ''}
+            </span>
+          )}
+          {remoteCheck?.hasRemoteUpdates && (
+            <span className="shrink-0 rounded bg-fuchsia-500/20 px-1.5 py-0.5 font-mono text-[10px] text-fuchsia-200">
+              원격변경
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="font-mono text-[10px] text-slate-500">
+            {formatRelativeTime(repo.lastCommitDate)}
+          </span>
+          <button
+            type="button"
+            title="이 저장소를 스캔에서 제외"
+            onClick={(e) => {
+              e.stopPropagation();
+              onExcludeRepo();
+            }}
+            className="pointer-events-none inline-block rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400 opacity-0 transition-opacity hover:border-rose-700/70 hover:bg-rose-950/60 hover:text-rose-200 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+          >
+            제외
+          </button>
+        </div>
+      </div>
+
+      {/* Pure Metro-Map SVG Canvas */}
+      <div className="overflow-x-auto px-2 py-1">
+        <svg
+          width={SVG_W}
+          height={SVG_H}
+          viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+          className="block max-w-full"
+        >
+          {/* Subtle horizontal guide lines */}
+          {tracks.map((wt, idx) => {
+            const y = TOP_PAD + idx * TRACK_H + TRACK_H / 2;
+            const isSelectedWt = activeWt?.path === wt.path && selected;
+            return (
+              <rect
+                key={`bg-${wt.path}`}
+                x={8}
+                y={y - TRACK_H / 2 + 4}
+                width={SVG_W - 16}
+                height={TRACK_H - 8}
+                rx={8}
+                fill={isSelectedWt ? 'rgba(56, 189, 248, 0.08)' : 'transparent'}
+              />
+            );
+          })}
+
+          {/* Origin dot & Main Track */}
+          {mainWt && (
+            <g>
+              {/* Main trunk from origin to HEAD */}
+              <line
+                x1={ORIGIN_X}
+                y1={mainY}
+                x2={HEAD_X}
+                y2={mainY}
+                stroke="#38bdf8"
+                strokeWidth={3}
+                strokeLinecap="round"
+                strokeOpacity={0.85}
+              />
+              {/* Origin node */}
+              <circle
+                cx={ORIGIN_X}
+                cy={mainY}
+                r={4}
+                fill="#0f172a"
+                stroke="#38bdf8"
+                strokeWidth={2}
+              />
+              <text
+                x={ORIGIN_X}
+                y={mainY + 17}
+                textAnchor="middle"
+                fill="#64748b"
+                fontSize={9}
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              >
+                repo
+              </text>
+
+              {/* Fork hub dot when linked worktrees exist */}
+              {linkedWts.length > 0 && (
+                <circle
+                  cx={FORK_X}
+                  cy={mainY}
+                  r={4.5}
+                  fill="#0f172a"
+                  stroke="#38bdf8"
+                  strokeWidth={2.2}
+                />
+              )}
+            </g>
+          )}
+
+          {/* Linked Worktree Metro Curves */}
+          {linkedWts.map((wt, idx) => {
+            const y = TOP_PAD + (idx + 1) * TRACK_H + TRACK_H / 2;
+            const color = trackColor(idx, wt);
+            const curveMidX = (FORK_X + HEAD_X) / 2;
+            const d = `M ${FORK_X} ${mainY} C ${curveMidX} ${mainY}, ${FORK_X + 24} ${y}, ${HEAD_X} ${y}`;
+            return (
+              <path
+                key={`curve-${wt.path}`}
+                d={d}
+                fill="none"
+                stroke={color}
+                strokeWidth={2.6}
+                strokeLinecap="round"
+                strokeOpacity={0.85}
+              />
+            );
+          })}
+
+          {/* Track Nodes (HEAD + WIP + labels) */}
+          {tracks.map((wt, idx) => {
+            const y = TOP_PAD + idx * TRACK_H + TRACK_H / 2;
+            const isMain = idx === 0;
+            const color = isMain
+              ? wt.dirty.isDirty
+                ? '#38bdf8'
+                : '#38bdf8'
+              : trackColor(idx - 1, wt);
+            const branchLabel = wt.detached
+              ? `detached@${wt.headOid?.slice(0, 7) ?? '?'}`
+              : wt.branch ?? '(empty)';
+            const syncParts: string[] = [];
+            if (wt.ahead > 0) syncParts.push(`↑${wt.ahead}`);
+            if (wt.behind > 0) syncParts.push(`↓${wt.behind}`);
+            if (wt.upstreamGone) syncParts.push('gone');
+            if (wt.locked) syncParts.push('locked');
+            if (wt.prunable || wt.missing) syncParts.push('prunable');
+            const syncText = syncParts.join(' ');
+
+            return (
+              <g
+                key={`node-${wt.path}`}
+                className="cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectRepo();
+                  onSelectWorktree(wt.path);
+                }}
+              >
+                {/* WIP dashed branch & diamond node */}
+                {wt.dirty.isDirty && (
+                  <>
+                    <line
+                      x1={HEAD_X + 8}
+                      y1={y}
+                      x2={WIP_X - 8}
+                      y2={y}
+                      stroke="#f59e0b"
+                      strokeWidth={2.2}
+                      strokeDasharray="5 4"
+                      strokeOpacity={0.9}
+                    />
+                    <rect
+                      x={WIP_X - 6}
+                      y={y - 6}
+                      width={12}
+                      height={12}
+                      rx={2}
+                      transform={`rotate(45 ${WIP_X} ${y})`}
+                      fill="#451a03"
+                      stroke="#f59e0b"
+                      strokeWidth={2}
+                    />
+                    <text
+                      x={WIP_X + 14}
+                      y={y - 2}
+                      fill="#fde68a"
+                      fontSize={10.5}
+                      fontWeight={600}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      WIP {formatWipLabel(wt)}
+                    </text>
+                    <text
+                      x={WIP_X + 14}
+                      y={y + 11}
+                      fill="#b45309"
+                      fontSize={9}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      uncommitted
+                    </text>
+                  </>
+                )}
+
+                {/* HEAD node ring + core */}
+                <circle
+                  cx={HEAD_X}
+                  cy={y}
+                  r={10}
+                  fill="#020617"
+                  stroke={color}
+                  strokeWidth={2}
+                  strokeOpacity={0.4}
+                />
+                <circle
+                  cx={HEAD_X}
+                  cy={y}
+                  r={6}
+                  fill={color}
+                  stroke="#020617"
+                  strokeWidth={1.8}
+                />
+
+                {/* Branch & WT name above node */}
+                <text
+                  x={HEAD_X}
+                  y={y - 14}
+                  textAnchor="middle"
+                  fill="#e2e8f0"
+                  fontSize={11}
+                  fontWeight={600}
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                >
+                  {isMain ? 'MAIN' : truncateLabel(wt.name, 16)} ·{' '}
+                  {truncateLabel(branchLabel, 22)}
+                </text>
+
+                {/* Sync / status line below node */}
+                <text
+                  x={HEAD_X}
+                  y={y + 20}
+                  textAnchor="middle"
+                  fill={
+                    wt.prunable || wt.missing || wt.upstreamGone
+                      ? '#fda4af'
+                      : syncText
+                        ? '#7dd3fc'
+                        : '#64748b'
+                  }
+                  fontSize={9.5}
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                >
+                  {wt.headOid ? wt.headOid.slice(0, 7) : 'empty'}
+                  {syncText ? ` · ${syncText}` : wt.dirty.isDirty ? '' : ' · clean'}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      {/* Compact action footer for selected worktree (keeps SVG graph clean) */}
+      {selected && activeWt && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-slate-950/50 px-3.5 py-1.5 text-[11px]"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-slate-400">
+            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
+              {activeWt.isMain ? 'MAIN' : activeWt.name}
+            </span>
+            <span className="truncate" title={activeWt.path}>
+              {shortenPath(activeWt.path)}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onOpenFinder(activeWt.path)}
+              className="rounded border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-slate-700 hover:text-white"
+            >
+              Finder
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenEditor(activeWt.path)}
+              className="rounded border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-slate-700 hover:text-white"
+            >
+              에디터
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenTerminal(activeWt.path)}
+              className="rounded border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-slate-700 hover:text-white"
+            >
+              터미널
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function WorktreeMapView({
@@ -36,6 +425,9 @@ export function WorktreeMapView({
   onExcludeRepo,
 }: WorktreeMapViewProps) {
   const [multiOnly, setMultiOnly] = useState(false);
+  const [activeWtByRepo, setActiveWtByRepo] = useState<Record<string, string>>(
+    {},
+  );
 
   const multiCount = useMemo(
     () => repos.filter((r) => r.worktreeCount > 1).length,
@@ -54,7 +446,6 @@ export function WorktreeMapView({
     const filtered = multiOnly
       ? repos.filter((r) => r.worktreeCount > 1)
       : repos;
-    // Put multi-worktree repos first so the unified map highlights branching structure
     return [...filtered].sort((a, b) => {
       if (a.worktreeCount !== b.worktreeCount) {
         return b.worktreeCount - a.worktreeCount;
@@ -76,7 +467,7 @@ export function WorktreeMapView({
           </span>
           <span>·</span>
           <span>
-            멀티 워크트리 프로젝트{' '}
+            멀티 워크트리{' '}
             <strong className="font-mono text-fuchsia-300">{multiCount}</strong>
             개
           </span>
@@ -84,7 +475,7 @@ export function WorktreeMapView({
             <>
               <span>·</span>
               <span>
-                WIP(더티){' '}
+                WIP{' '}
                 <strong className="font-mono text-amber-300">
                   {dirtyWorktrees}
                 </strong>
@@ -95,7 +486,7 @@ export function WorktreeMapView({
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="hidden items-center gap-2 text-[10px] text-slate-500 sm:flex">
+          <div className="hidden items-center gap-2.5 text-[10px] text-slate-500 sm:flex">
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-2 rounded-full bg-sky-400" />
               MAIN
@@ -105,7 +496,7 @@ export function WorktreeMapView({
               WT
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full border border-dashed border-amber-400 bg-amber-500/30" />
+              <span className="h-2 w-2 rotate-45 border border-amber-400 bg-amber-950" />
               WIP
             </span>
           </div>
@@ -130,300 +521,23 @@ export function WorktreeMapView({
         </div>
       ) : (
         <div className="flex-1 space-y-3 overflow-auto p-4">
-          {displayedRepos.map((repo) => {
-            const selected = repo.id === selectedRepoId;
-            const remoteCheck = remoteChecks[repo.id];
-            const mainWt =
-              repo.worktrees.find((w) => w.isMain) ?? repo.worktrees[0];
-            const linkedWts = mainWt
-              ? repo.worktrees.filter((w) => w.path !== mainWt.path)
-              : [];
-            const rows: WorktreeInfo[] = mainWt
-              ? [mainWt, ...linkedWts]
-              : repo.worktrees;
-
-            const ROW_H = 54;
-            const ROW_GAP = 8;
-            const STEP = ROW_H + ROW_GAP;
-            const totalH = Math.max(ROW_H, rows.length * STEP - ROW_GAP);
-            const SVG_W = 68;
-            const MAIN_X = 16;
-            const LINKED_X = 48;
-            const mainY = ROW_H / 2;
-
-            return (
-              <div
-                key={repo.id}
-                onClick={() => onSelectRepo(repo)}
-                className={`group cursor-pointer rounded-xl border p-3.5 transition ${
-                  selected
-                    ? 'border-sky-500/70 bg-sky-500/8'
-                    : 'border-slate-800/90 bg-slate-900/45 hover:border-slate-700 hover:bg-slate-900/70'
-                }`}
-              >
-                <div className="mb-2.5 flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-sm font-semibold text-slate-100">
-                      {repo.name}
-                    </span>
-                    <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                      WT {repo.worktreeCount}
-                    </span>
-                    {repo.stashes.length > 0 && (
-                      <span className="shrink-0 rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
-                        Stash {repo.stashes.length}
-                      </span>
-                    )}
-                    {repo.latestTag && (
-                      <span className="hidden shrink-0 font-mono text-[10px] text-cyan-300 sm:inline">
-                        {repo.latestTag.name}
-                        {repo.latestTag.commitsSinceTag
-                          ? ` +${repo.latestTag.commitsSinceTag}`
-                          : ''}
-                      </span>
-                    )}
-                    {remoteCheck?.hasRemoteUpdates && (
-                      <span className="shrink-0 rounded bg-fuchsia-500/20 px-1.5 py-0.5 font-mono text-[10px] text-fuchsia-200">
-                        원격변경
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="font-mono text-[10px] text-slate-500">
-                      {formatRelativeTime(repo.lastCommitDate)}
-                    </span>
-                    <button
-                      type="button"
-                      title="이 저장소를 스캔에서 제외"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onExcludeRepo(repo);
-                      }}
-                      className="pointer-events-none inline-block rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400 opacity-0 transition-opacity hover:border-rose-700/70 hover:bg-rose-950/60 hover:text-rose-200 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-                    >
-                      제외
-                    </button>
-                  </div>
-                </div>
-
-                <div className="relative flex" style={{ minHeight: totalH }}>
-                  <svg
-                    width={SVG_W}
-                    height={totalH}
-                    className="shrink-0 overflow-visible"
-                  >
-                    {rows.length > 1 && (
-                      <line
-                        x1={MAIN_X}
-                        y1={mainY}
-                        x2={MAIN_X}
-                        y2={(rows.length - 1) * STEP + ROW_H / 2}
-                        stroke="#38bdf8"
-                        strokeWidth={2}
-                        strokeOpacity={0.45}
-                      />
-                    )}
-
-                    {/* Main node */}
-                    {rows.length > 0 && (
-                      <g>
-                        {rows[0].dirty.isDirty && (
-                          <circle
-                            cx={MAIN_X}
-                            cy={mainY}
-                            r={8.5}
-                            fill="none"
-                            stroke="#f59e0b"
-                            strokeWidth={1.5}
-                            strokeDasharray="3 2"
-                          />
-                        )}
-                        <circle
-                          cx={MAIN_X}
-                          cy={mainY}
-                          r={5}
-                          fill="#38bdf8"
-                          stroke="#020617"
-                          strokeWidth={1.6}
-                        />
-                        <line
-                          x1={MAIN_X + 5}
-                          y1={mainY}
-                          x2={SVG_W}
-                          y2={mainY}
-                          stroke="#38bdf8"
-                          strokeWidth={1.4}
-                          strokeOpacity={0.55}
-                        />
-                      </g>
-                    )}
-
-                    {/* Linked worktree branches */}
-                    {rows.slice(1).map((wt, idx) => {
-                      const y = (idx + 1) * STEP + ROW_H / 2;
-                      const forkY = Math.max(mainY + 12, y - 22);
-                      const color = wtColor(idx, wt);
-                      const d = `M ${MAIN_X} ${forkY} C ${MAIN_X} ${y}, ${LINKED_X - 16} ${y}, ${LINKED_X} ${y}`;
-                      return (
-                        <g key={wt.path}>
-                          <circle
-                            cx={MAIN_X}
-                            cy={forkY}
-                            r={2.8}
-                            fill="#0f172a"
-                            stroke="#38bdf8"
-                            strokeWidth={1.4}
-                          />
-                          <path
-                            d={d}
-                            fill="none"
-                            stroke={color}
-                            strokeWidth={1.8}
-                            strokeOpacity={0.85}
-                          />
-                          {wt.dirty.isDirty && (
-                            <circle
-                              cx={LINKED_X}
-                              cy={y}
-                              r={8}
-                              fill="none"
-                              stroke="#f59e0b"
-                              strokeWidth={1.4}
-                              strokeDasharray="3 2"
-                            />
-                          )}
-                          <circle
-                            cx={LINKED_X}
-                            cy={y}
-                            r={4.5}
-                            fill={color}
-                            stroke="#020617"
-                            strokeWidth={1.5}
-                          />
-                          <line
-                            x1={LINKED_X + 4.5}
-                            y1={y}
-                            x2={SVG_W}
-                            y2={y}
-                            stroke={color}
-                            strokeWidth={1.3}
-                            strokeOpacity={0.6}
-                          />
-                        </g>
-                      );
-                    })}
-                  </svg>
-
-                  <div className="min-w-0 flex-1 space-y-2">
-                    {rows.map((wt) => (
-                      <div
-                        key={wt.path}
-                        style={{ height: ROW_H }}
-                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
-                          wt.dirty.isDirty
-                            ? 'border-amber-500/35 bg-amber-950/15'
-                            : wt.isMain
-                              ? 'border-sky-500/25 bg-slate-950/60'
-                              : 'border-slate-800/90 bg-slate-950/50'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 overflow-hidden">
-                            <span
-                              className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                                wt.isMain
-                                  ? 'bg-sky-500/20 text-sky-200'
-                                  : 'bg-fuchsia-500/20 text-fuchsia-200'
-                              }`}
-                            >
-                              {wt.isMain ? 'MAIN' : 'WT'}
-                            </span>
-                            <span className="truncate font-medium text-slate-200">
-                              {wt.name}
-                            </span>
-                            <span className="truncate rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                              {wt.detached
-                                ? `detached@${wt.headOid?.slice(0, 7) ?? '?'}`
-                                : wt.branch ?? '-'}
-                            </span>
-                            {wt.ahead > 0 && (
-                              <span className="shrink-0 font-mono text-[10px] text-sky-300">
-                                ↑{wt.ahead}
-                              </span>
-                            )}
-                            {wt.behind > 0 && (
-                              <span className="shrink-0 font-mono text-[10px] text-fuchsia-300">
-                                ↓{wt.behind}
-                              </span>
-                            )}
-                            {wt.upstreamGone && (
-                              <span className="shrink-0 rounded bg-rose-500/20 px-1 font-mono text-[10px] text-rose-300">
-                                gone
-                              </span>
-                            )}
-                            {wt.dirty.isDirty ? (
-                              <span className="shrink-0 rounded border border-dashed border-amber-400/60 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
-                                WIP +{wt.dirty.staged} ~{wt.dirty.unstaged} ?
-                                {wt.dirty.untracked}
-                              </span>
-                            ) : (
-                              <span className="shrink-0 font-mono text-[10px] text-emerald-400/80">
-                                clean
-                              </span>
-                            )}
-                            {wt.locked && (
-                              <span className="shrink-0 rounded bg-amber-500/20 px-1 font-mono text-[10px] text-amber-200">
-                                locked
-                              </span>
-                            )}
-                            {(wt.prunable || wt.missing) && (
-                              <span className="shrink-0 rounded bg-rose-500/20 px-1 font-mono text-[10px] text-rose-300">
-                                prunable
-                              </span>
-                            )}
-                          </div>
-                          <div
-                            className="mt-0.5 truncate font-mono text-[10px] text-slate-500"
-                            title={wt.path}
-                          >
-                            {shortenPath(wt.path)}
-                          </div>
-                        </div>
-
-                        <div
-                          className="flex shrink-0 items-center gap-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onOpenFinder(wt.path)}
-                            className="rounded border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400 hover:border-slate-700 hover:text-white"
-                          >
-                            Finder
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenEditor(wt.path)}
-                            className="rounded border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400 hover:border-slate-700 hover:text-white"
-                          >
-                            에디터
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenTerminal(wt.path)}
-                            className="rounded border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400 hover:border-slate-700 hover:text-white"
-                          >
-                            터미널
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          {displayedRepos.map((repo) => (
+            <RepoMetroGraph
+              key={repo.id}
+              repo={repo}
+              selected={repo.id === selectedRepoId}
+              remoteCheck={remoteChecks[repo.id]}
+              activeWtPath={activeWtByRepo[repo.id] ?? null}
+              onSelectRepo={() => onSelectRepo(repo)}
+              onSelectWorktree={(wtPath) =>
+                setActiveWtByRepo((prev) => ({ ...prev, [repo.id]: wtPath }))
+              }
+              onOpenFinder={onOpenFinder}
+              onOpenEditor={onOpenEditor}
+              onOpenTerminal={onOpenTerminal}
+              onExcludeRepo={() => onExcludeRepo(repo)}
+            />
+          ))}
         </div>
       )}
     </div>

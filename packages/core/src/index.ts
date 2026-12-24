@@ -35,6 +35,7 @@ import { runGit, runWithConcurrency } from './git.js';
 import {
   buildRepoGraph,
   buildWorktreeTopology,
+  condenseGraph,
   getCommitDetail,
 } from './graph.js';
 import { discoverRepositories } from './scanner.js';
@@ -58,6 +59,7 @@ export {
   checkRemoteStatus,
   clearStatusCache,
   computeScanStats,
+  condenseGraph,
   createEmptyDirtySummary,
   discoverRepositories,
   expandHomePath,

@@ -307,6 +307,28 @@ export interface GraphEdge {
   fromLane: number;
   toLane: number;
   isMergeEdge: boolean;
+  collapsedCount?: number;
+  spanId?: string;
+}
+
+export interface CondensedCommitSpan {
+  id: string;
+  fromOid: string;
+  toOid: string;
+  lane: number;
+  commits: GraphCommitNode[];
+}
+
+export interface CondensedGraphSummary {
+  repoId: string;
+  mainPath: string;
+  totalCommitCount: number;
+  anchorCount: number;
+  hiddenCommitCount: number;
+  maxLane: number;
+  commits: GraphCommitNode[];
+  edges: GraphEdge[];
+  spans: CondensedCommitSpan[];
 }
 
 export interface RepoGraphSummary {
@@ -319,6 +341,7 @@ export interface RepoGraphSummary {
   commits: GraphCommitNode[];
   edges: GraphEdge[];
   topology?: WorktreeTopologySummary;
+  condensed?: CondensedGraphSummary;
 }
 
 export interface GraphOptions {

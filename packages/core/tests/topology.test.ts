@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildRepoGraph, buildWorktreeTopology } from '../src/index.js';
+import {
+  buildRepoGraph,
+  buildWorktreeTopology,
+  condenseGraph,
+} from '../src/index.js';
 
 const tempDirs: string[] = [];
 
@@ -84,5 +88,44 @@ describe('worktree topology & unified graph', () => {
     expect(featHeadNode).toBeDefined();
     expect(featHeadNode?.worktrees[0].isDirty).toBe(true);
     expect(featHeadNode?.worktrees[0].untracked).toBe(1);
+  });
+
+  it('condenses linear intermediate commits while preserving forks, refs, and tags', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gmon-condense-'));
+    tempDirs.push(baseDir);
+
+    const mainDir = path.join(baseDir, 'repo');
+    fs.mkdirSync(mainDir, { recursive: true });
+    git(mainDir, ['init', '-b', 'main']);
+
+    // Create 1 base commit + tag v1.0.0
+    fs.writeFileSync(path.join(mainDir, 'f.txt'), '0\n');
+    git(mainDir, ['add', '.']);
+    git(mainDir, ['commit', '-m', 'root']);
+    git(mainDir, ['tag', 'v1.0.0']);
+
+    // Create 4 linear intermediate commits + 1 tip commit on main (total 6 commits)
+    for (let i = 1; i <= 5; i++) {
+      fs.writeFileSync(path.join(mainDir, 'f.txt'), `${i}\n`);
+      git(mainDir, ['add', '.']);
+      git(mainDir, ['commit', '-m', `linear ${i}`]);
+    }
+
+    const full = await buildRepoGraph(mainDir, { limit: 30 });
+    expect(full.commits).toHaveLength(6);
+
+    const condensed = condenseGraph(full);
+    // Only main HEAD and tagged root should remain as anchors; 4 middle commits collapse into 1 span
+    expect(condensed.anchorCount).toBe(2);
+    expect(condensed.hiddenCommitCount).toBe(4);
+    expect(condensed.spans).toHaveLength(1);
+    expect(condensed.spans[0].commits.map((c) => c.subject)).toEqual([
+      'linear 4',
+      'linear 3',
+      'linear 2',
+      'linear 1',
+    ]);
+    expect(condensed.edges).toHaveLength(1);
+    expect(condensed.edges[0].collapsedCount).toBe(4);
   });
 });
