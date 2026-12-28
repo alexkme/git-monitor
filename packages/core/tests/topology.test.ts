@@ -128,4 +128,46 @@ describe('worktree topology & unified graph', () => {
     expect(condensed.edges).toHaveLength(1);
     expect(condensed.edges[0].collapsedCount).toBe(4);
   });
+
+  it('scopes buildRepoGraph to a single worktree when worktreePath is provided', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gmon-wt-scope-'));
+    tempDirs.push(baseDir);
+
+    const mainDir = path.join(baseDir, 'main-repo');
+    const wtDir = path.join(baseDir, 'wt-only');
+    fs.mkdirSync(mainDir, { recursive: true });
+
+    git(mainDir, ['init', '-b', 'main']);
+    fs.writeFileSync(path.join(mainDir, 'README.md'), 'init\n');
+    git(mainDir, ['add', '.']);
+    git(mainDir, ['commit', '-m', 'shared base']);
+
+    git(mainDir, ['worktree', 'add', '-b', 'feat/scoped', wtDir]);
+    fs.writeFileSync(path.join(wtDir, 'wt.txt'), 'wt\n');
+    git(wtDir, ['add', 'wt.txt']);
+    git(wtDir, ['commit', '-m', 'scoped wt commit']);
+    fs.writeFileSync(path.join(wtDir, 'dirty.txt'), 'wip\n');
+
+    // Add an unrelated commit on main that should not appear in wt-only graph
+    fs.writeFileSync(path.join(mainDir, 'main-only.txt'), 'main\n');
+    git(mainDir, ['add', 'main-only.txt']);
+    git(mainDir, ['commit', '-m', 'main only commit']);
+
+    const scoped = await buildRepoGraph(mainDir, { worktreePath: wtDir });
+    expect(scoped.worktreeBranch).toBe('feat/scoped');
+    expect(scoped.worktreeName).toBe('wt-only');
+    expect(scoped.worktreePath).toBe(fs.realpathSync(wtDir));
+
+    const subjects = scoped.commits.map((c) => c.subject);
+    expect(subjects).toContain('scoped wt commit');
+    expect(subjects).toContain('shared base');
+    expect(subjects).not.toContain('main only commit');
+
+    // Only the targeted worktree badge/WIP should be attached
+    const attachedWts = scoped.commits.flatMap((c) => c.worktrees);
+    expect(attachedWts).toHaveLength(1);
+    expect(attachedWts[0].branch).toBe('feat/scoped');
+    expect(attachedWts[0].isDirty).toBe(true);
+    expect(scoped.condensed).toBeDefined();
+  });
 });

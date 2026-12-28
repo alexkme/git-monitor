@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   RemoteCheckResult,
   RepoGraphSummary,
@@ -18,6 +18,8 @@ interface InspectorProps {
   graphLoading: boolean;
   graphActiveWorktreeOnly: boolean;
   graphLimit: number;
+  selectedWorktreePath: string | null;
+  onSelectWorktreePath: (wtPath: string | null) => void;
   remoteCheck?: RemoteCheckResult;
   checkingRemote: boolean;
   onClose: () => void;
@@ -42,6 +44,8 @@ export function Inspector({
   graphLoading,
   graphActiveWorktreeOnly,
   graphLimit,
+  selectedWorktreePath,
+  onSelectWorktreePath,
   remoteCheck,
   checkingRemote,
   onClose,
@@ -58,6 +62,12 @@ export function Inspector({
 }: InspectorProps) {
   const [tab, setTab] = useState<InspectorTab>('graph');
   const active = detail && detail.id === repo.id ? detail : repo;
+
+  useEffect(() => {
+    if (selectedWorktreePath) {
+      setTab('graph');
+    }
+  }, [selectedWorktreePath]);
 
   const tabs: Array<{ key: InspectorTab; label: string }> = [
     { key: 'graph', label: '그래프' },
@@ -225,6 +235,9 @@ export function Inspector({
             loading={graphLoading}
             activeWorktreeOnly={graphActiveWorktreeOnly}
             limit={graphLimit}
+            worktrees={active.worktrees}
+            selectedWorktreePath={selectedWorktreePath}
+            onSelectWorktreePath={onSelectWorktreePath}
             onToggleActiveWorktreeOnly={onToggleGraphWorktreeOnly}
             onChangeLimit={onChangeGraphLimit}
             onSelectCommit={(c) => onSelectCommit(c.oid)}
@@ -238,10 +251,16 @@ export function Inspector({
 
         {tab === 'worktrees' && (
           <div className="h-full space-y-2 overflow-auto p-3 text-xs">
-            {active.worktrees.map((wt) => (
+            {active.worktrees.map((wt) => {
+              const isFocused = selectedWorktreePath === wt.path;
+              return (
               <div
                 key={wt.path}
-                className="rounded-lg border border-slate-800 bg-slate-900/50 p-3"
+                className={`rounded-lg border p-3 transition ${
+                  isFocused
+                    ? 'border-sky-500/60 bg-sky-950/20'
+                    : 'border-slate-800 bg-slate-900/50'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
@@ -301,7 +320,21 @@ export function Inspector({
                   )}
                 </div>
 
-                <div className="mt-2.5 flex items-center gap-1.5">
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectWorktreePath(wt.path);
+                      setTab('graph');
+                    }}
+                    className={`rounded border px-2 py-0.5 text-[11px] font-medium transition ${
+                      isFocused
+                        ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
+                        : 'border-sky-500/35 bg-sky-500/10 text-sky-300 hover:border-sky-400/60 hover:bg-sky-500/20'
+                    }`}
+                  >
+                    그래프 보기
+                  </button>
                   <button
                     type="button"
                     onClick={() => onOpenFinder(wt.path)}
@@ -332,7 +365,8 @@ export function Inspector({
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

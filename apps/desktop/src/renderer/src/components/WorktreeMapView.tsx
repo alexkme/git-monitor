@@ -9,8 +9,10 @@ import { formatRelativeTime, shortenPath } from '../utils/format.js';
 interface WorktreeMapViewProps {
   repos: RepositorySummary[];
   selectedRepoId: string | null;
+  selectedWorktreePath: string | null;
   remoteChecks: Record<string, RemoteCheckResult>;
   onSelectRepo: (repo: RepositorySummary) => void;
+  onSelectWorktree: (repo: RepositorySummary, worktreePath: string) => void;
   onOpenFinder: (p: string) => void;
   onOpenEditor: (p: string) => void;
   onOpenTerminal: (p: string) => void;
@@ -417,8 +419,10 @@ function RepoMetroGraph({
 export function WorktreeMapView({
   repos,
   selectedRepoId,
+  selectedWorktreePath,
   remoteChecks,
   onSelectRepo,
+  onSelectWorktree,
   onOpenFinder,
   onOpenEditor,
   onOpenTerminal,
@@ -527,11 +531,16 @@ export function WorktreeMapView({
               repo={repo}
               selected={repo.id === selectedRepoId}
               remoteCheck={remoteChecks[repo.id]}
-              activeWtPath={activeWtByRepo[repo.id] ?? null}
-              onSelectRepo={() => onSelectRepo(repo)}
-              onSelectWorktree={(wtPath) =>
-                setActiveWtByRepo((prev) => ({ ...prev, [repo.id]: wtPath }))
+              activeWtPath={
+                repo.id === selectedRepoId && selectedWorktreePath
+                  ? selectedWorktreePath
+                  : (activeWtByRepo[repo.id] ?? null)
               }
+              onSelectRepo={() => onSelectRepo(repo)}
+              onSelectWorktree={(wtPath) => {
+                setActiveWtByRepo((prev) => ({ ...prev, [repo.id]: wtPath }));
+                onSelectWorktree(repo, wtPath);
+              }}
               onOpenFinder={onOpenFinder}
               onOpenEditor={onOpenEditor}
               onOpenTerminal={onOpenTerminal}

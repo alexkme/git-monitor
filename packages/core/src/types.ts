@@ -337,6 +337,9 @@ export interface RepoGraphSummary {
   mainPath: string;
   limit: number;
   activeWorktreeOnly: boolean;
+  worktreePath?: string;
+  worktreeName?: string;
+  worktreeBranch?: string;
   maxLane: number;
   truncated: boolean;
   commits: GraphCommitNode[];
@@ -348,6 +351,7 @@ export interface RepoGraphSummary {
 export interface GraphOptions {
   limit?: number;
   activeWorktreeOnly?: boolean;
+  worktreePath?: string;
   worktrees?: WorktreeInfo[];
 }
 

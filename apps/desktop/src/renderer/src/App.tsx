@@ -40,6 +40,9 @@ export function App() {
   const [viewMode, setViewMode] = useState<RepoViewMode>('table');
 
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
+  const [selectedWorktreePath, setSelectedWorktreePath] = useState<
+    string | null
+  >(null);
   const [selectedDetail, setSelectedDetail] = useState<RepositorySummary | null>(
     null,
   );
@@ -81,7 +84,9 @@ export function App() {
     repoId: string,
     limit: number,
     activeWorktreeOnly: boolean,
-  ) => `${repoId}:${limit}:${activeWorktreeOnly ? 'wt' : 'all'}`;
+    worktreePath?: string | null,
+  ) =>
+    `${repoId}:${limit}:${worktreePath ? `wt:${worktreePath}` : activeWorktreeOnly ? 'active-wt' : 'all'}`;
 
   const invalidateRepoMemoryCache = useCallback((repoId: string) => {
     detailCacheRef.current.delete(repoId);
@@ -250,12 +255,26 @@ export function App() {
   const loadSelectedRepoData = useCallback(
     async (
       repo: RepositorySummary,
-      opts?: { activeWorktreeOnly?: boolean; limit?: number; force?: boolean },
+      opts?: {
+        activeWorktreeOnly?: boolean;
+        limit?: number;
+        worktreePath?: string | null;
+        force?: boolean;
+      },
     ) => {
       const limit = opts?.limit ?? graphLimit;
       const activeWorktreeOnly =
         opts?.activeWorktreeOnly ?? graphActiveWorktreeOnly;
-      const gKey = graphCacheKey(repo.id, limit, activeWorktreeOnly);
+      const worktreePath =
+        opts && 'worktreePath' in opts
+          ? opts.worktreePath
+          : selectedWorktreePath;
+      const gKey = graphCacheKey(
+        repo.id,
+        limit,
+        activeWorktreeOnly,
+        worktreePath,
+      );
       const cachedDetail = !opts?.force
         ? detailCacheRef.current.get(repo.id)
         : undefined;
@@ -272,10 +291,13 @@ export function App() {
 
       try {
         const [detailRes, graphRes] = await Promise.all([
-          window.gitMonitor.getRepoDetail(repo.mainPath, true),
+          cachedDetail
+            ? Promise.resolve(cachedDetail)
+            : window.gitMonitor.getRepoDetail(repo.mainPath, true),
           window.gitMonitor.getRepoGraph(repo.mainPath, {
             limit,
             activeWorktreeOnly,
+            ...(worktreePath ? { worktreePath } : {}),
           }),
         ]);
         detailCacheRef.current.set(repo.id, detailRes);
@@ -295,7 +317,7 @@ export function App() {
         }
       }
     },
-    [graphActiveWorktreeOnly, graphLimit, showToast],
+    [graphActiveWorktreeOnly, graphLimit, selectedWorktreePath, showToast],
   );
 
   useEffect(() => {
@@ -306,13 +328,33 @@ export function App() {
       setGraph(null);
       return;
     }
-    void loadSelectedRepoData(selectedRepo);
-  }, [selectedRepo?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    void loadSelectedRepoData(selectedRepo, {
+      worktreePath: selectedWorktreePath,
+    });
+  }, [selectedRepo?.id, selectedWorktreePath]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSelectRepo = useCallback((repo: RepositorySummary) => {
+    setSelectedRepoId(repo.id);
+    setSelectedWorktreePath(null);
+  }, []);
+
+  const handleSelectWorktree = useCallback(
+    (repo: RepositorySummary, worktreePath: string) => {
+      setSelectedRepoId(repo.id);
+      setSelectedWorktreePath(worktreePath);
+    },
+    [],
+  );
 
   const handleToggleGraphWorktreeOnly = async (next: boolean) => {
     setGraphActiveWorktreeOnly(next);
     if (!selectedRepo) return;
-    const gKey = graphCacheKey(selectedRepo.id, graphLimit, next);
+    const gKey = graphCacheKey(
+      selectedRepo.id,
+      graphLimit,
+      next,
+      selectedWorktreePath,
+    );
     const cachedGraph = graphCacheRef.current.get(gKey);
     if (cachedGraph) {
       setGraph(cachedGraph);
@@ -323,6 +365,7 @@ export function App() {
       const g = await window.gitMonitor.getRepoGraph(selectedRepo.mainPath, {
         limit: graphLimit,
         activeWorktreeOnly: next,
+        ...(selectedWorktreePath ? { worktreePath: selectedWorktreePath } : {}),
       });
       graphCacheRef.current.set(gKey, g);
       setGraph(g);
@@ -338,6 +381,7 @@ export function App() {
       selectedRepo.id,
       nextLimit,
       graphActiveWorktreeOnly,
+      selectedWorktreePath,
     );
     const cachedGraph = graphCacheRef.current.get(gKey);
     if (cachedGraph) {
@@ -349,6 +393,7 @@ export function App() {
       const g = await window.gitMonitor.getRepoGraph(selectedRepo.mainPath, {
         limit: nextLimit,
         activeWorktreeOnly: graphActiveWorktreeOnly,
+        ...(selectedWorktreePath ? { worktreePath: selectedWorktreePath } : {}),
       });
       graphCacheRef.current.set(gKey, g);
       setGraph(g);
@@ -532,12 +577,14 @@ export function App() {
           repos={visibleRepos}
           totalCount={repositories.length}
           selectedRepoId={selectedRepoId}
+          selectedWorktreePath={selectedWorktreePath}
           sortKey={sortKey}
           viewMode={viewMode}
           remoteChecks={remoteChecks}
           onSortChange={setSortKey}
           onViewModeChange={setViewMode}
-          onSelectRepo={(repo) => setSelectedRepoId(repo.id)}
+          onSelectRepo={handleSelectRepo}
+          onSelectWorktree={handleSelectWorktree}
           onOpenFinder={(p) => void window.gitMonitor.openInFinder(p)}
           onOpenEditor={(p) => void window.gitMonitor.openInEditor(p)}
           onOpenTerminal={(p) => void window.gitMonitor.openInTerminal(p)}
@@ -569,9 +616,14 @@ export function App() {
               graphLoading={graphLoading}
               graphActiveWorktreeOnly={graphActiveWorktreeOnly}
               graphLimit={graphLimit}
+              selectedWorktreePath={selectedWorktreePath}
+              onSelectWorktreePath={(wtPath) => setSelectedWorktreePath(wtPath)}
               remoteCheck={remoteChecks[selectedRepo.id]}
               checkingRemote={checkingSingleRemote}
-              onClose={() => setSelectedRepoId(null)}
+              onClose={() => {
+                setSelectedRepoId(null);
+                setSelectedWorktreePath(null);
+              }}
               onRefreshRepo={() =>
                 void loadSelectedRepoData(selectedRepo, { force: true })
               }

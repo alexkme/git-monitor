@@ -271,8 +271,20 @@ export async function buildRepoGraph(
   const mainPath = summary?.mainPath ?? worktrees[0]?.path ?? resolved;
   const repoId = summary?.id ?? `repo-${stableId(mainPath)}`;
 
+  const normalizedRequestedWt = options?.worktreePath
+    ? safeRealpath(options.worktreePath)
+    : undefined;
+  const targetWorktree = normalizedRequestedWt
+    ? worktrees.find(
+        (wt) =>
+          wt.path === options?.worktreePath ||
+          safeRealpath(wt.path) === normalizedRequestedWt,
+      )
+    : undefined;
+  const scopedWorktrees = targetWorktree ? [targetWorktree] : worktrees;
+
   const worktreesByOid = new Map<string, GraphWorktreeRef[]>();
-  for (const wt of worktrees) {
+  for (const wt of scopedWorktrees) {
     if (!wt.headOid) continue;
     const entry: GraphWorktreeRef = {
       path: wt.path,
@@ -298,7 +310,22 @@ export async function buildRepoGraph(
   }
 
   const refArgs: string[] = [];
-  if (activeWorktreeOnly && worktrees.length > 0) {
+  if (targetWorktree) {
+    const refs = new Set<string>();
+    if (targetWorktree.branch) {
+      refs.add(`refs/heads/${targetWorktree.branch}`);
+    } else if (targetWorktree.headOid) {
+      refs.add(targetWorktree.headOid);
+    }
+    if (targetWorktree.upstream && !targetWorktree.upstreamGone) {
+      refs.add(`refs/remotes/${targetWorktree.upstream}`);
+    }
+    if (refs.size > 0) {
+      refArgs.push(...refs);
+    } else {
+      refArgs.push('HEAD');
+    }
+  } else if (activeWorktreeOnly && worktrees.length > 0) {
     const refs = new Set<string>();
     for (const wt of worktrees) {
       if (wt.branch) {
@@ -335,6 +362,13 @@ export async function buildRepoGraph(
       mainPath,
       limit,
       activeWorktreeOnly,
+      ...(targetWorktree
+        ? {
+            worktreePath: targetWorktree.path,
+            worktreeName: targetWorktree.name,
+            worktreeBranch: targetWorktree.branch,
+          }
+        : {}),
       maxLane: 0,
       truncated: false,
       commits: [],
@@ -424,6 +458,13 @@ export async function buildRepoGraph(
     mainPath,
     limit,
     activeWorktreeOnly,
+    ...(targetWorktree
+      ? {
+          worktreePath: targetWorktree.path,
+          worktreeName: targetWorktree.name,
+          worktreeBranch: targetWorktree.branch,
+        }
+      : {}),
     maxLane,
     truncated,
     commits: nodes,

@@ -5,6 +5,7 @@ import type {
   GraphEdge,
   GraphWorktreeRef,
   RepoGraphSummary,
+  WorktreeInfo,
 } from '@git-monitor/core';
 import { formatRelativeTime } from '../utils/format.js';
 
@@ -13,6 +14,9 @@ interface GraphViewProps {
   loading: boolean;
   activeWorktreeOnly: boolean;
   limit: number;
+  worktrees?: WorktreeInfo[];
+  selectedWorktreePath?: string | null;
+  onSelectWorktreePath?: (wtPath: string | null) => void;
   onToggleActiveWorktreeOnly: (next: boolean) => void;
   onChangeLimit: (limit: number) => void;
   onSelectCommit: (commit: GraphCommitNode) => void;
@@ -74,6 +78,9 @@ export function GraphView({
   loading,
   activeWorktreeOnly,
   limit,
+  worktrees = [],
+  selectedWorktreePath = null,
+  onSelectWorktreePath,
   onToggleActiveWorktreeOnly,
   onChangeLimit,
   onSelectCommit,
@@ -82,10 +89,18 @@ export function GraphView({
   const [displayMode, setDisplayMode] = useState<GraphDisplayMode>('condensed');
   const [expandedSpans, setExpandedSpans] = useState<Set<string>>(new Set());
 
-  // Reset expanded spans when switching repositories
+  // Reset expanded spans when switching repositories or worktree scope
   useEffect(() => {
     setExpandedSpans(new Set());
-  }, [graph?.repoId]);
+  }, [graph?.repoId, graph?.worktreePath]);
+
+  const focusedWorktree = useMemo(
+    () =>
+      selectedWorktreePath
+        ? (worktrees.find((w) => w.path === selectedWorktreePath) ?? null)
+        : null,
+    [selectedWorktreePath, worktrees],
+  );
 
   const condensed = graph?.condensed ?? null;
 
@@ -228,16 +243,53 @@ export function GraphView({
           )}
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300 select-none">
-            <input
-              type="checkbox"
-              checked={activeWorktreeOnly}
-              onChange={(e) => onToggleActiveWorktreeOnly(e.target.checked)}
-              className="rounded border-slate-700 bg-slate-900 accent-sky-500"
-            />
-            <span>활성 워크트리만</span>
-          </label>
+        <div className="flex flex-wrap items-center gap-2">
+          {worktrees.length > 0 && onSelectWorktreePath && (
+            <div className="flex items-center gap-1">
+              <select
+                value={selectedWorktreePath ?? ''}
+                onChange={(e) =>
+                  onSelectWorktreePath(e.target.value ? e.target.value : null)
+                }
+                title="특정 워크트리 전용 그래프로 전환"
+                className={`max-w-[160px] truncate rounded border px-1.5 py-0.5 font-mono text-[11px] ${
+                  selectedWorktreePath
+                    ? 'border-sky-500/60 bg-sky-950/50 text-sky-200'
+                    : 'border-slate-800 bg-slate-900 text-slate-300'
+                }`}
+              >
+                <option value="">전체 저장소</option>
+                {worktrees.map((wt) => (
+                  <option key={wt.path} value={wt.path}>
+                    {wt.isMain ? 'MAIN' : 'WT'}: {wt.name}
+                    {wt.branch ? ` (${wt.branch})` : ''}
+                  </option>
+                ))}
+              </select>
+              {selectedWorktreePath && (
+                <button
+                  type="button"
+                  onClick={() => onSelectWorktreePath(null)}
+                  title="워크트리 포커스 해제 (전체 그래프 보기)"
+                  className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-500/30"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          )}
+
+          {!selectedWorktreePath && (
+            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300 select-none">
+              <input
+                type="checkbox"
+                checked={activeWorktreeOnly}
+                onChange={(e) => onToggleActiveWorktreeOnly(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-900 accent-sky-500"
+              />
+              <span>활성 워크트리만</span>
+            </label>
+          )}
 
           <div className="flex items-center gap-1">
             <span className="text-[11px] text-slate-500">범위</span>
@@ -260,6 +312,31 @@ export function GraphView({
           </div>
         </div>
       </div>
+
+      {focusedWorktree && onSelectWorktreePath && (
+        <div className="flex items-center justify-between gap-2 border-b border-sky-500/25 bg-sky-950/30 px-3 py-1.5 text-[11px]">
+          <div className="flex min-w-0 items-center gap-1.5 font-mono">
+            <span className="shrink-0 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+              {focusedWorktree.isMain ? 'MAIN' : 'WT'}
+            </span>
+            <span className="truncate font-semibold text-sky-100">
+              {focusedWorktree.name}
+            </span>
+            <span className="truncate text-sky-300/80">
+              {focusedWorktree.detached
+                ? `detached@${focusedWorktree.headOid?.slice(0, 7) ?? '?'}`
+                : focusedWorktree.branch ?? ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectWorktreePath(null)}
+            className="shrink-0 rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-500/25"
+          >
+            전체 그래프
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex flex-1 items-center justify-center text-xs text-slate-500">

@@ -17,12 +17,14 @@ interface RepoListProps {
   repos: RepositorySummary[];
   totalCount: number;
   selectedRepoId: string | null;
+  selectedWorktreePath: string | null;
   sortKey: SortKey;
   viewMode: RepoViewMode;
   remoteChecks: Record<string, RemoteCheckResult>;
   onSortChange: (sort: SortKey) => void;
   onViewModeChange: (mode: RepoViewMode) => void;
   onSelectRepo: (repo: RepositorySummary) => void;
+  onSelectWorktree: (repo: RepositorySummary, worktreePath: string) => void;
   onOpenFinder: (p: string) => void;
   onOpenEditor: (p: string) => void;
   onOpenTerminal: (p: string) => void;
@@ -117,12 +119,14 @@ export function RepoList({
   repos,
   totalCount,
   selectedRepoId,
+  selectedWorktreePath,
   sortKey,
   viewMode,
   remoteChecks,
   onSortChange,
   onViewModeChange,
   onSelectRepo,
+  onSelectWorktree,
   onOpenFinder,
   onOpenEditor,
   onOpenTerminal,
@@ -227,8 +231,10 @@ export function RepoList({
         <WorktreeMapView
           repos={repos}
           selectedRepoId={selectedRepoId}
+          selectedWorktreePath={selectedWorktreePath}
           remoteChecks={remoteChecks}
           onSelectRepo={onSelectRepo}
+          onSelectWorktree={onSelectWorktree}
           onOpenFinder={onOpenFinder}
           onOpenEditor={onOpenEditor}
           onOpenTerminal={onOpenTerminal}
@@ -400,11 +406,18 @@ export function RepoList({
                     </tr>
 
                     {expanded &&
-                      repo.worktrees.map((wt) => (
+                      repo.worktrees.map((wt) => {
+                        const wtSelected =
+                          selected && selectedWorktreePath === wt.path;
+                        return (
                         <tr
                           key={wt.path}
-                          onClick={() => onSelectRepo(repo)}
-                          className="cursor-pointer bg-slate-900/45 text-[11px] hover:bg-slate-900/90"
+                          onClick={() => onSelectWorktree(repo, wt.path)}
+                          className={`cursor-pointer text-[11px] transition ${
+                            wtSelected
+                              ? 'bg-sky-950/60 ring-1 ring-inset ring-sky-500/40'
+                              : 'bg-slate-900/45 hover:bg-slate-900/90'
+                          }`}
                         >
                           <td className="py-1.5 pl-10 pr-2">
                             <div className="flex items-center gap-1.5">
@@ -475,7 +488,8 @@ export function RepoList({
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                   </React.Fragment>
                 );
               })}

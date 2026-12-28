@@ -57,7 +57,7 @@ export interface DesktopApi {
   ) => Promise<RepositorySummary>;
   getRepoGraph: (
     mainPath: string,
-    options?: { limit?: number; activeWorktreeOnly?: boolean },
+    options?: { limit?: number; activeWorktreeOnly?: boolean; worktreePath?: string },
   ) => Promise<RepoGraphSummary>;
   getCommitDetail: (
     mainPath: string,

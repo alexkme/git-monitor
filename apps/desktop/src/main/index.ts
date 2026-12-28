@@ -253,7 +253,7 @@ function registerIpcHandlers(): void {
     (
       _event,
       mainPath: string,
-      options?: { limit?: number; activeWorktreeOnly?: boolean },
+      options?: { limit?: number; activeWorktreeOnly?: boolean; worktreePath?: string },
     ) => buildRepoGraph(mainPath, options),
   );
 
