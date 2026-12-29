@@ -624,18 +624,19 @@ export function condenseGraph(graph: RepoGraphSummary): CondensedGraphSummary {
 
   for (const node of condensedNodes) {
     const links = linksByFrom.get(node.oid) ?? [];
-    for (const link of links) {
+    links.forEach((link, linkIdx) => {
       const toLane = laneByOid.get(link.toOid);
-      if (toLane === undefined) continue;
+      if (toLane === undefined) return;
       let spanId: string | undefined;
       if (link.hidden.length > 0) {
-        spanId = `span:${link.fromOid}->${link.toOid}`;
+        spanId = `span:${link.fromOid}->${link.toOid}:${linkIdx}`;
         const spanLane = link.isMergeEdge ? toLane : node.lane;
         spans.push({
           id: spanId,
           fromOid: link.fromOid,
           toOid: link.toOid,
           lane: spanLane,
+          isMergeEdge: link.isMergeEdge,
           commits: link.hidden.map((c) => ({ ...c, lane: spanLane })),
         });
         hiddenCommitCount += link.hidden.length;
@@ -649,7 +650,7 @@ export function condenseGraph(graph: RepoGraphSummary): CondensedGraphSummary {
         collapsedCount: link.hidden.length,
         spanId,
       });
-    }
+    });
   }
 
   return {

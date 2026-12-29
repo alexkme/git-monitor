@@ -70,6 +70,7 @@ type RenderRow =
       commit: GraphCommitNode;
       outgoingSpans?: CondensedCommitSpan[];
       isExpandedSpanCommit?: boolean;
+      isExpandedMergeSpan?: boolean;
       isMerge?: boolean;
     };
 
@@ -178,6 +179,7 @@ export function GraphView({
                 id: hiddenCommit.oid,
                 commit: hiddenCommit,
                 isExpandedSpanCommit: true,
+                isExpandedMergeSpan: Boolean(span.isMergeEdge),
               });
             }
           }
@@ -367,7 +369,7 @@ export function GraphView({
                   className="shrink-0 overflow-visible"
                 >
                   {/* Commit & condensed edges */}
-                  {edges.map((edge) => {
+                  {edges.map((edge, edgeIdx) => {
                     const y1 = yByOid.get(edge.fromOid);
                     const y2 = yByOid.get(edge.toOid);
                     if (y1 === undefined || y2 === undefined) {
@@ -376,13 +378,18 @@ export function GraphView({
                     const x1 = LEFT_PAD + edge.fromLane * LANE_WIDTH;
                     const x2 = LEFT_PAD + edge.toLane * LANE_WIDTH;
                     const midY = (y1 + y2) / 2;
-                    const d =
-                      x1 === x2
+                    const isSameLaneMergeArc = edge.isMergeEdge && x1 === x2;
+                    const arcX = x1 + LANE_WIDTH * 0.75;
+                    const d = isSameLaneMergeArc
+                      ? `M ${x1} ${y1} C ${arcX} ${y1 + (y2 - y1) * 0.25}, ${arcX} ${y1 + (y2 - y1) * 0.75}, ${x2} ${y2}`
+                      : x1 === x2
                         ? `M ${x1} ${y1} L ${x2} ${y2}`
                         : `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
-                    const color = laneColor(
-                      edge.isMergeEdge ? edge.toLane : edge.fromLane,
-                    );
+                    const color = isSameLaneMergeArc
+                      ? '#c084fc'
+                      : laneColor(
+                          edge.isMergeEdge ? edge.toLane : edge.fromLane,
+                        );
                     const isCondensed =
                       (edge.collapsedCount ?? 0) > 0 &&
                       edge.spanId &&
@@ -390,7 +397,7 @@ export function GraphView({
 
                     return (
                       <path
-                        key={`${edge.fromOid}-${edge.toOid}`}
+                        key={`${edge.fromOid}-${edge.toOid}-${edge.isMergeEdge ? 'm' : 'p'}-${edgeIdx}`}
                         d={d}
                         fill="none"
                         stroke={color}
@@ -402,7 +409,7 @@ export function GraphView({
                               ? '4 3'
                               : undefined
                         }
-                        strokeOpacity={0.8}
+                        strokeOpacity={0.85}
                       />
                     );
                   })}
@@ -566,31 +573,56 @@ export function GraphView({
                         }}
                         style={{ height: ROW_HEIGHT }}
                         className={`flex cursor-pointer flex-col justify-center rounded px-1.5 transition hover:bg-slate-900/90 focus:bg-slate-900 focus:outline-none ${
-                          row.isExpandedSpanCommit ? 'opacity-80' : ''
+                          row.isExpandedMergeSpan
+                            ? 'border-l border-fuchsia-500/40 pl-2.5 opacity-85'
+                            : row.isExpandedSpanCommit
+                              ? 'opacity-80'
+                              : ''
                         }`}
                       >
                         <div className="flex items-center gap-1.5 overflow-hidden">
+                          {row.isExpandedMergeSpan && (
+                            <span
+                              title="병합된 가지(2번 부모) 커밋"
+                              className="shrink-0 font-mono text-[10px] text-fuchsia-400"
+                            >
+                              ↱
+                            </span>
+                          )}
                           {row.outgoingSpans?.map((span) => {
                             const isExpanded = expandedSpans.has(span.id);
+                            const isMergeBranch = Boolean(span.isMergeEdge);
+                            const hasMultipleSpans =
+                              (row.outgoingSpans?.length ?? 0) > 1;
+                            const branchPrefix = isMergeBranch
+                              ? '병합된 가지(2번 부모) '
+                              : hasMultipleSpans
+                                ? '본선(1번 부모) '
+                                : '';
                             return (
                               <button
                                 key={span.id}
                                 type="button"
                                 title={
                                   isExpanded
-                                    ? `펼쳐진 ${span.commits.length}개 커밋 접기`
-                                    : `압축된 ${span.commits.length}개 커밋 펼치기`
+                                    ? `${branchPrefix}${span.commits.length}개 커밋 접기`
+                                    : `${branchPrefix}${span.commits.length}개 커밋 펼치기`
                                 }
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   toggleSpan(span.id);
                                 }}
                                 className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
-                                  isExpanded
-                                    ? 'border-sky-500/60 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
-                                    : 'border-dashed border-slate-600 bg-slate-900 text-slate-300 hover:border-sky-500/70 hover:bg-slate-800 hover:text-sky-200'
+                                  isMergeBranch
+                                    ? isExpanded
+                                      ? 'border-fuchsia-400/70 bg-fuchsia-500/25 text-fuchsia-100 hover:bg-fuchsia-500/35'
+                                      : 'border-dashed border-fuchsia-500/60 bg-fuchsia-950/35 text-fuchsia-200 hover:border-fuchsia-400 hover:bg-fuchsia-950/60'
+                                    : isExpanded
+                                      ? 'border-sky-500/60 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                                      : 'border-dashed border-slate-600 bg-slate-900 text-slate-300 hover:border-sky-500/70 hover:bg-slate-800 hover:text-sky-200'
                                 }`}
                               >
+                                {isMergeBranch ? '↱' : ''}
                                 {isExpanded
                                   ? `−${span.commits.length}`
                                   : `+${span.commits.length}`}

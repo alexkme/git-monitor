@@ -170,4 +170,45 @@ describe('worktree topology & unified graph', () => {
     expect(attachedWts[0].isDirty).toBe(true);
     expect(scoped.condensed).toBeDefined();
   });
+
+  it('assigns distinct span IDs and isMergeEdge flags for diamond merge branches', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gmon-diamond-'));
+    tempDirs.push(baseDir);
+
+    const repoDir = path.join(baseDir, 'repo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    git(repoDir, ['init', '-b', 'main']);
+
+    fs.writeFileSync(path.join(repoDir, 'base.txt'), '0\n');
+    git(repoDir, ['add', '.']);
+    git(repoDir, ['commit', '-m', 'fork base']);
+
+    // Side branch with 3 commits
+    git(repoDir, ['checkout', '-b', 'side']);
+    for (let i = 1; i <= 3; i++) {
+      fs.writeFileSync(path.join(repoDir, `side-${i}.txt`), `${i}\n`);
+      git(repoDir, ['add', '.']);
+      git(repoDir, ['commit', '-m', `side ${i}`]);
+    }
+
+    // Main branch with 2 commits, then merge side and delete side branch ref
+    git(repoDir, ['checkout', 'main']);
+    for (let i = 1; i <= 2; i++) {
+      fs.writeFileSync(path.join(repoDir, `main-${i}.txt`), `${i}\n`);
+      git(repoDir, ['add', '.']);
+      git(repoDir, ['commit', '-m', `main ${i}`]);
+    }
+    git(repoDir, ['merge', '--no-ff', 'side', '-m', 'merge side into main']);
+    git(repoDir, ['branch', '-d', 'side']);
+
+    const full = await buildRepoGraph(repoDir, { limit: 50 });
+    const condensed = condenseGraph(full);
+
+    expect(condensed.spans).toHaveLength(2);
+    expect(condensed.spans[0].id).not.toBe(condensed.spans[1].id);
+    expect(condensed.spans[0].isMergeEdge).toBe(false);
+    expect(condensed.spans[0].commits).toHaveLength(2);
+    expect(condensed.spans[1].isMergeEdge).toBe(true);
+    expect(condensed.spans[1].commits).toHaveLength(3);
+  });
 });

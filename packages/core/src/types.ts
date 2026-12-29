@@ -317,6 +317,7 @@ export interface CondensedCommitSpan {
   fromOid: string;
   toOid: string;
   lane: number;
+  isMergeEdge?: boolean;
   commits: GraphCommitNode[];
 }
 
